@@ -1,0 +1,1001 @@
+import streamlit as st
+import pandas as pd
+import numpy as np
+import plotly.express as px
+import plotly.graph_objects as go
+from datetime import datetime, timedelta
+import random
+from dataclasses import dataclass, field
+from typing import List, Dict, Optional, Tuple
+import json
+import time
+import hashlib
+import base64
+import re
+
+# ==============================================
+# ENHANCED AUTHENTICATION SYSTEM
+# ==============================================
+
+class User:
+    """User class with role-based permissions"""
+    def __init__(self, username: str, password_hash: str, role: str, 
+                 name: str, department: str = None):
+        self.username = username
+        self.password_hash = password_hash
+        self.role = role  # 'doctor', 'nurse', 'receptionist', 'admin'
+        self.name = name
+        self.department = department
+        self.login_time = datetime.now()
+        
+    def check_password(self, password: str) -> bool:
+        """Verify password against stored hash"""
+        return self.password_hash == self._hash_password(password)
+    
+    @staticmethod
+    def _hash_password(password: str) -> str:
+        """Create a secure password hash"""
+        return hashlib.sha256(password.encode()).hexdigest()
+    
+    def has_permission(self, action: str, resource: str = None) -> bool:
+        """Check if user has permission for an action"""
+        permissions = ROLE_PERMISSIONS.get(self.role, {})
+        
+        # Check specific permission
+        if resource and resource in permissions:
+            return action in permissions[resource]
+        
+        # Check general permissions
+        return action in permissions.get('general', [])
+
+class AuthenticationSystem:
+    """Handles user authentication and session management"""
+    def __init__(self):
+        self.users = {}
+        self.initialize_users()
+    
+    def initialize_users(self):
+        """Initialize with sample users for testing"""
+        # Default admin user (username: admin, password: admin123)
+        self.add_user("admin", "admin123", "admin", "Administrator", "Administration")
+        
+        # Sample doctors
+        self.add_user("dr_wilson", "doc123", "doctor", "Dr. James Wilson", "Cardiology")
+        self.add_user("dr_taylor", "doc123", "doctor", "Dr. Sarah Taylor", "Emergency")
+        
+        # Sample nurses
+        self.add_user("nurse_jones", "nurse123", "nurse", "Nurse Emily Jones", "ICU")
+        self.add_user("nurse_smith", "nurse123", "nurse", "Nurse Michael Smith", "Surgery")
+        
+        # Sample receptionists
+        self.add_user("reception_anna", "recep123", "receptionist", "Anna Rodriguez", "Reception")
+        self.add_user("reception_mark", "recep123", "receptionist", "Mark Thompson", "Reception")
+    
+    def add_user(self, username: str, password: str, role: str, name: str, department: str = None):
+        """Add a new user to the system"""
+        password_hash = User._hash_password(password)
+        self.users[username] = User(username, password_hash, role, name, department)
+    
+    def authenticate(self, username: str, password: str) -> Optional[User]:
+        """Authenticate a user"""
+        user = self.users.get(username)
+        if user and user.check_password(password):
+            return user
+        return None
+    
+    def validate_password_strength(self, password: str) -> Tuple[bool, str]:
+        """Validate password meets security requirements"""
+        if len(password) < 8:
+            return False, "Password must be at least 8 characters"
+        if not re.search(r"[A-Z]", password):
+            return False, "Password must contain at least one uppercase letter"
+        if not re.search(r"[a-z]", password):
+            return False, "Password must contain at least one lowercase letter"
+        if not re.search(r"\d", password):
+            return False, "Password must contain at least one number"
+        return True, "Password is strong"
+
+# Role-based permissions configuration
+ROLE_PERMISSIONS = {
+    'admin': {
+        'general': ['view_all', 'edit_all', 'delete_all', 'configure_system', 'manage_users'],
+        'patients': ['create', 'read', 'update', 'delete', 'admit', 'discharge'],
+        'beds': ['create', 'read', 'update', 'delete', 'assign', 'release'],
+        'reports': ['view', 'generate', 'export'],
+        'settings': ['view', 'modify'],
+        'alerts': ['view', 'acknowledge', 'resolve']
+    },
+    'doctor': {
+        'general': ['view_assigned', 'edit_assigned', 'prescribe_medication'],
+        'patients': ['create', 'read', 'update', 'admit', 'discharge', 'add_notes'],
+        'beds': ['read', 'request_assignment'],
+        'reports': ['view', 'generate_patient'],
+        'settings': ['view_own'],
+        'alerts': ['view', 'acknowledge']
+    },
+    'nurse': {
+        'general': ['view_assigned', 'update_vitals', 'administer_medication'],
+        'patients': ['read', 'update_vitals', 'update_status', 'add_notes'],
+        'beds': ['read', 'update_status', 'mark_cleaned'],
+        'reports': ['view_assigned'],
+        'settings': [],
+        'alerts': ['view', 'create']
+    },
+    'receptionist': {
+        'general': ['register_patient', 'schedule_appointment'],
+        'patients': ['create', 'read', 'update_demographics'],
+        'beds': ['read_availability'],
+        'reports': ['view_daily'],
+        'settings': [],
+        'alerts': ['view']
+    }
+}
+
+# ==============================================
+# ENHANCED DATA MODELS (with permissions)
+# ==============================================
+
+@dataclass
+class EnhancedPatient:
+    patient_id: str
+    name: str
+    age: int
+    gender: str
+    admission_time: datetime
+    condition: str
+    department: str
+    chief_complaint: str
+    vital_signs: Dict
+    estimated_stay: int
+    physician: str
+    insurance: str
+    emergency_contact: str
+    allergies: List[str]
+    medications: List[str]
+    attending_doctor: str = None
+    assigned_nurse: str = None
+    bed_assigned: Optional[str] = None
+    status: str = "Waiting"
+    priority_score: float = field(init=False)
+    notes: List[Dict] = field(default_factory=list)
+    
+    def __post_init__(self):
+        self.calculate_priority()
+    
+    def calculate_priority(self):
+        """Enhanced priority scoring with more factors"""
+        base_scores = {
+            'Critical': 1.0,
+            'Urgent': 0.8,
+            'Serious': 0.6,
+            'Stable': 0.3
+        }
+        
+        score = base_scores.get(self.condition, 0.5)
+        
+        # Age weighting
+        if self.age < 5 or self.age > 75:
+            score *= 1.3
+        elif self.age > 65:
+            score *= 1.2
+        elif self.age > 50:
+            score *= 1.1
+        
+        # Vital signs adjustments
+        vitals = self.vital_signs
+        if vitals.get('bp_systolic', 120) > 180:
+            score *= 1.4
+        if vitals.get('o2_sat', 95) < 90:
+            score *= 1.5
+        if vitals.get('heart_rate', 80) > 130:
+            score *= 1.3
+        if vitals.get('temperature', 37) > 39:
+            score *= 1.2
+        
+        # Complaint severity
+        critical_complaints = ['Cardiac Arrest', 'Stroke', 'Trauma', 'Respiratory Failure']
+        if self.chief_complaint in critical_complaints:
+            score *= 1.4
+        
+        self.priority_score = min(1.0, round(score, 2))
+    
+    def add_note(self, author: str, role: str, content: str):
+        """Add a clinical note to patient record"""
+        self.notes.append({
+            'timestamp': datetime.now(),
+            'author': author,
+            'role': role,
+            'content': content
+        })
+    
+    def to_dict(self, user: User = None) -> Dict:
+        """Convert to dictionary, applying permission-based filtering"""
+        wait_time = (datetime.now() - self.admission_time).seconds // 60
+        base_dict = {
+            'ID': self.patient_id,
+            'Name': self.name,
+            'Age': self.age,
+            'Gender': self.gender,
+            'Condition': self.condition,
+            'Priority': self.priority_score,
+            'Wait Time': f"{wait_time} min",
+            'Department': self.department,
+            'Complaint': self.chief_complaint,
+            'Bed': self.bed_assigned or "Pending",
+            'Status': self.status,
+            'Physician': self.physician,
+            'Insurance': self.insurance
+        }
+        
+        # Add sensitive information based on permissions
+        if user and user.has_permission('view_all'):
+            base_dict.update({
+                'Vitals': f"HR: {self.vital_signs.get('heart_rate', 'N/A')}, BP: {self.vital_signs.get('bp_systolic', 'N/A')}/{self.vital_signs.get('bp_diastolic', 'N/A')}",
+                'Allergies': ', '.join(self.allergies) if self.allergies else 'None',
+                'Medications': ', '.join(self.medications) if self.medications else 'None',
+                'Emergency Contact': self.emergency_contact
+            })
+        elif user and user.role in ['doctor', 'nurse']:
+            base_dict.update({
+                'Vitals': f"HR: {self.vital_signs.get('heart_rate', 'N/A')}, BP: {self.vital_signs.get('bp_systolic', 'N/A')}/{self.vital_signs.get('bp_diastolic', 'N/A')}",
+                'Allergies': ', '.join(self.allergies) if self.allergies else 'None'
+            })
+        
+        return base_dict
+
+# ==============================================
+# LOGIN AND AUTHENTICATION UI
+# ==============================================
+
+def render_login_page(auth_system: AuthenticationSystem) -> Optional[User]:
+    """Render the login page and handle authentication"""
+    st.set_page_config(
+        page_title="Hospital DSS - Login",
+        page_icon="🔐",
+        layout="centered",
+        initial_sidebar_state="collapsed"
+    )
+    
+    # Custom CSS for login page
+    st.markdown("""
+    <style>
+    .login-container {
+        max-width: 400px;
+        margin: 0 auto;
+        padding: 2rem;
+        background: white;
+        border-radius: 15px;
+        box-shadow: 0 10px 40px rgba(0,0,0,0.1);
+    }
+    
+    .login-header {
+        text-align: center;
+        margin-bottom: 2rem;
+    }
+    
+    .role-badge {
+        display: inline-block;
+        padding: 0.3rem 0.8rem;
+        border-radius: 20px;
+        font-size: 0.8rem;
+        font-weight: 600;
+        margin-right: 0.5rem;
+    }
+    
+    .doctor-badge { background: #E3F2FD; color: #1976D2; }
+    .nurse-badge { background: #F3E5F5; color: #7B1FA2; }
+    .receptionist-badge { background: #E8F5E9; color: #388E3C; }
+    .admin-badge { background: #FFF3E0; color: #F57C00; }
+    
+    .test-credentials {
+        background: #F5F5F5;
+        padding: 1rem;
+        border-radius: 10px;
+        margin-top: 1rem;
+    }
+    </style>
+    """, unsafe_allow_html=True)
+    
+    st.markdown("""
+    <div class="login-header">
+        <h1 style="color: #2E7D32;">🏥 Hospital DSS</h1>
+        <p style="color: #666;">Role-Based Access Control System</p>
+    </div>
+    """, unsafe_allow_html=True)
+    
+    # Login form
+    with st.container():
+        col1, col2, col3 = st.columns([1, 2, 1])
+        with col2:
+            with st.form("login_form"):
+                st.subheader("🔐 Login")
+                
+                username = st.text_input("Username", placeholder="Enter your username")
+                password = st.text_input("Password", type="password", placeholder="Enter your password")
+                
+                col_a, col_b = st.columns(2)
+                with col_a:
+                    remember_me = st.checkbox("Remember me")
+                with col_b:
+                    st.markdown("[Forgot password?](#)", unsafe_allow_html=True)
+                
+                if st.form_submit_button("Login", use_container_width=True):
+                    if not username or not password:
+                        st.error("Please enter both username and password")
+                    else:
+                        user = auth_system.authenticate(username, password)
+                        if user:
+                            st.session_state.user = user
+                            st.session_state.authenticated = True
+                            st.session_state.login_time = datetime.now()
+                            st.success(f"Welcome, {user.name}!")
+                            time.sleep(1)
+                            st.rerun()
+                        else:
+                            st.error("Invalid username or password")
+    
+    # Test credentials section
+    with st.expander("🔑 Test Credentials (Click to view)"):
+        st.markdown("""
+        ### Available Test Accounts:
+        
+        **Administrator:**
+        - 👑 Username: `admin` | Password: `admin123`
+        
+        **Doctors:**
+        - 👨‍⚕️ Username: `dr_wilson` | Password: `doc123`
+        - 👩‍⚕️ Username: `dr_taylor` | Password: `doc123`
+        
+        **Nurses:**
+        - 👩‍⚕️ Username: `nurse_jones` | Password: `nurse123`
+        - 👨‍⚕️ Username: `nurse_smith` | Password: `nurse123`
+        
+        **Receptionists:**
+        - 💁 Username: `reception_anna` | Password: `recep123`
+        - 💁 Username: `reception_mark` | Password: `recep123`
+        """)
+    
+    # Role descriptions
+    st.markdown("---")
+    st.markdown("### 👥 Available Roles & Permissions")
+    
+    col1, col2, col3, col4 = st.columns(4)
+    
+    with col1:
+        st.markdown('<div class="role-badge admin-badge">Admin</div>', unsafe_allow_html=True)
+        st.caption("Full system access")
+    
+    with col2:
+        st.markdown('<div class="role-badge doctor-badge">Doctor</div>', unsafe_allow_html=True)
+        st.caption("Patient care & records")
+    
+    with col3:
+        st.markdown('<div class="role-badge nurse-badge">Nurse</div>', unsafe_allow_html=True)
+        st.caption("Patient monitoring")
+    
+    with col4:
+        st.markdown('<div class="role-badge receptionist-badge">Reception</div>', unsafe_allow_html=True)
+        st.caption("Patient registration")
+    
+    return None
+
+def render_logout_button():
+    """Render logout button in sidebar"""
+    if st.sidebar.button("🚪 Logout", use_container_width=True):
+        # Clear session state
+        for key in list(st.session_state.keys()):
+            del st.session_state[key]
+        st.rerun()
+
+def check_permission(action: str, resource: str = None) -> bool:
+    """Check if current user has permission for an action"""
+    if 'user' not in st.session_state:
+        return False
+    
+    user = st.session_state.user
+    return user.has_permission(action, resource)
+
+def require_permission(action: str, resource: str = None):
+    """Decorator to require permission for a function"""
+    def decorator(func):
+        def wrapper(*args, **kwargs):
+            if not check_permission(action, resource):
+                st.error(f"🚫 Access Denied: You don't have permission to {action}")
+                return None
+            return func(*args, **kwargs)
+        return wrapper
+    return decorator
+
+# ==============================================
+# ROLE-SPECIFIC DASHBOARDS
+# ==============================================
+
+def render_doctor_dashboard(patients, beds, user):
+    """Dashboard specifically for doctors"""
+    st.markdown(f"### 👨‍⚕️ Doctor Dashboard - {user.name}")
+    st.markdown(f"**Department:** {user.department}")
+    
+    # Quick stats for doctor's department
+    dept_patients = [p for p in patients if p.department == user.department]
+    assigned_patients = [p for p in patients if p.attending_doctor == user.username]
+    
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        st.metric("My Patients", len(assigned_patients))
+    with col2:
+        st.metric("Department Total", len(dept_patients))
+    with col3:
+        critical_count = len([p for p in dept_patients if p.condition == "Critical"])
+        st.metric("Critical Cases", critical_count)
+    
+    # Patient list with doctor-specific actions
+    st.markdown("### 🩺 My Patients")
+    
+    if assigned_patients:
+        for patient in assigned_patients:
+            with st.expander(f"👤 {patient.name} ({patient.condition})"):
+                col1, col2 = st.columns([2, 1])
+                with col1:
+                    st.write(f"**ID:** {patient.patient_id}")
+                    st.write(f"**Age:** {patient.age} | **Gender:** {patient.gender}")
+                    st.write(f"**Complaint:** {patient.chief_complaint}")
+                    st.write(f"**Vitals:** HR: {patient.vital_signs.get('heart_rate')}, BP: {patient.vital_signs.get('bp_systolic')}/{patient.vital_signs.get('bp_diastolic')}")
+                    st.write(f"**Allergies:** {', '.join(patient.allergies) if patient.allergies else 'None'}")
+                
+                with col2:
+                    if st.button("Add Note", key=f"note_{patient.patient_id}"):
+                        note = st.text_area("Clinical Note", key=f"note_input_{patient.patient_id}")
+                        if st.button("Save Note", key=f"save_note_{patient.patient_id}"):
+                            patient.add_note(user.name, user.role, note)
+                            st.success("Note added!")
+                    
+                    if st.button("Order Test", key=f"test_{patient.patient_id}"):
+                        st.info("Test order form would open here")
+                    
+                    if st.button("Prescribe", key=f"prescribe_{patient.patient_id}"):
+                        st.info("Prescription form would open here")
+    else:
+        st.info("No patients assigned to you yet.")
+    
+    # Quick actions for doctors
+    st.markdown("### ⚡ Quick Actions")
+    col1, col2, col3 = st.columns(3)
+    
+    with col1:
+        if st.button("🩺 View All Department Patients", use_container_width=True):
+            # Show department patients
+            dept_df = pd.DataFrame([p.to_dict(user) for p in dept_patients])
+            st.dataframe(dept_df, use_container_width=True)
+    
+    with col2:
+        if st.button("📝 Add Patient Note", use_container_width=True):
+            st.session_state.show_note_form = True
+    
+    with col3:
+        if st.button("💊 Prescribe Medication", use_container_width=True):
+            st.info("Prescription module")
+
+def render_nurse_dashboard(patients, beds, user):
+    """Dashboard specifically for nurses"""
+    st.markdown(f"### 👩‍⚕️ Nurse Dashboard - {user.name}")
+    
+    # Nurse-specific metrics
+    assigned_patients = [p for p in patients if p.assigned_nurse == user.username]
+    patients_needing_vitals = [p for p in assigned_patients if 
+                              (datetime.now() - p.admission_time).seconds > 3600]  # >1 hour
+    
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        st.metric("My Patients", len(assigned_patients))
+    with col2:
+        st.metric("Vitals Due", len(patients_needing_vitals))
+    with col3:
+        available_beds = len([b for b in beds if b['Status'] == 'Available'])
+        st.metric("Available Beds", available_beds)
+    
+    # Vital signs monitoring
+    st.markdown("### 📊 Vital Signs Monitoring")
+    
+    if assigned_patients:
+        for patient in assigned_patients[:5]:  # Show first 5
+            col1, col2, col3 = st.columns([2, 2, 1])
+            
+            with col1:
+                st.write(f"**{patient.name}** ({patient.condition})")
+                st.caption(f"Room: {patient.bed_assigned or 'Waiting'}")
+            
+            with col2:
+                vitals = patient.vital_signs
+                st.write(f"HR: {vitals.get('heart_rate')} | BP: {vitals.get('bp_systolic')}/{vitals.get('bp_diastolic')}")
+                st.write(f"Temp: {vitals.get('temperature')}°C | O2: {vitals.get('o2_sat')}%")
+            
+            with col3:
+                if st.button("Update", key=f"update_vitals_{patient.patient_id}"):
+                    st.session_state.updating_patient = patient.patient_id
+    
+    # Bed management for nurses
+    st.markdown("### 🛏️ Bed Status (My Ward)")
+    nurse_ward = user.department if user.department else "ICU"
+    ward_beds = [b for b in beds if b['Ward'] == nurse_ward]
+    
+    if ward_beds:
+        bed_df = pd.DataFrame(ward_beds)
+        st.dataframe(bed_df[['Bed_Number', 'Status', 'Current_Patient', 'Equipment']], 
+                    use_container_width=True)
+    
+    # Quick actions
+    st.markdown("### ⚡ Quick Actions")
+    col1, col2, col3 = st.columns(3)
+    
+    with col1:
+        if st.button("🩹 Update Vitals", use_container_width=True):
+            st.info("Vitals update form")
+    
+    with col2:
+        if st.button("💊 Administer Meds", use_container_width=True):
+            st.info("Medication administration")
+    
+    with col3:
+        if st.button("🧹 Mark Bed Clean", use_container_width=True):
+            st.info("Bed cleaning status")
+
+def render_receptionist_dashboard(patients, beds, user):
+    """Dashboard specifically for receptionists"""
+    st.markdown(f"### 💁 Reception Dashboard - {user.name}")
+    
+    # Reception-specific metrics
+    waiting_patients = [p for p in patients if p.status == "Waiting"]
+    today_admissions = [p for p in patients if 
+                       p.admission_time.date() == datetime.now().date()]
+    
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        st.metric("Waiting Room", len(waiting_patients))
+    with col2:
+        st.metric("Today's Admissions", len(today_admissions))
+    with col3:
+        st.metric("Available Beds", len([b for b in beds if b['Status'] == 'Available']))
+    
+    # Patient registration form
+    st.markdown("### 📝 New Patient Registration")
+    
+    with st.form("patient_registration"):
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            name = st.text_input("Full Name")
+            age = st.number_input("Age", min_value=0, max_value=120, value=30)
+            gender = st.selectbox("Gender", ["Male", "Female", "Other"])
+            insurance = st.selectbox("Insurance", ["Private", "Medicare", "Medicaid", "Self-Pay", "PPO"])
+        
+        with col2:
+            chief_complaint = st.text_area("Chief Complaint")
+            condition = st.selectbox("Condition", ["Stable", "Serious", "Urgent", "Critical"])
+            department = st.selectbox("Department", ["Emergency", "ICU", "Surgery", "Cardiology", "General"])
+            emergency_contact = st.text_input("Emergency Contact")
+        
+        if st.form_submit_button("Register Patient", use_container_width=True):
+            if name and chief_complaint:
+                # Create new patient
+                new_patient = EnhancedPatient(
+                    patient_id=f"PAT-{len(patients):05d}",
+                    name=name,
+                    age=age,
+                    gender=gender,
+                    admission_time=datetime.now(),
+                    condition=condition,
+                    department=department,
+                    chief_complaint=chief_complaint,
+                    vital_signs={
+                        'heart_rate': random.randint(60, 100),
+                        'bp_systolic': random.randint(110, 140),
+                        'bp_diastolic': random.randint(70, 90),
+                        'o2_sat': random.randint(95, 100),
+                        'temperature': round(random.uniform(36.0, 37.5), 1)
+                    },
+                    estimated_stay=random.randint(1, 7),
+                    physician="To be assigned",
+                    insurance=insurance,
+                    emergency_contact=emergency_contact,
+                    allergies=[],
+                    medications=[],
+                    attending_doctor=None,
+                    assigned_nurse=None
+                )
+                patients.append(new_patient)
+                st.success(f"✅ Patient {name} registered successfully!")
+            else:
+                st.error("Please fill in all required fields")
+    
+    # Current waiting list
+    st.markdown("### 👥 Current Waiting List")
+    if waiting_patients:
+        waiting_df = pd.DataFrame([p.to_dict(user) for p in waiting_patients])
+        st.dataframe(waiting_df[['Name', 'Age', 'Condition', 'Wait Time', 'Complaint']], 
+                    use_container_width=True)
+    else:
+        st.info("No patients currently waiting.")
+    
+    # Appointment scheduling
+    st.markdown("### 📅 Appointment Scheduler")
+    
+    with st.expander("Schedule New Appointment"):
+        col1, col2 = st.columns(2)
+        with col1:
+            appointment_date = st.date_input("Date", datetime.now().date())
+            appointment_time = st.time_input("Time", datetime.now().time())
+        
+        with col2:
+            appointment_type = st.selectbox("Type", ["Follow-up", "Consultation", "Procedure", "Check-up"])
+            doctor = st.selectbox("Doctor", ["Dr. Wilson", "Dr. Taylor", "Dr. Anderson", "Dr. Thomas"])
+        
+        patient_search = st.text_input("Search Patient")
+        
+        if st.button("Schedule Appointment"):
+            st.success(f"Appointment scheduled with {doctor} at {appointment_time}")
+
+def render_admin_dashboard(patients, beds, user, auth_system):
+    """Dashboard for administrators"""
+    st.markdown(f"### 👑 Admin Dashboard - {user.name}")
+    
+    # System overview
+    st.markdown("### 📊 System Overview")
+    
+    col1, col2, col3, col4 = st.columns(4)
+    with col1:
+        st.metric("Total Users", len(auth_system.users))
+    with col2:
+        st.metric("Active Patients", len(patients))
+    with col3:
+        st.metric("Total Beds", len(beds))
+    with col4:
+        occupied = len([b for b in beds if b['Status'] == 'Occupied'])
+        st.metric("Occupancy Rate", f"{(occupied/len(beds))*100:.1f}%")
+    
+    # User management
+    st.markdown("### 👥 User Management")
+    
+    with st.expander("View All Users"):
+        user_data = []
+        for username, user_obj in auth_system.users.items():
+            user_data.append({
+                'Username': username,
+                'Name': user_obj.name,
+                'Role': user_obj.role,
+                'Department': user_obj.department,
+                'Last Login': user_obj.login_time.strftime('%Y-%m-%d %H:%M')
+            })
+        
+        if user_data:
+            st.dataframe(pd.DataFrame(user_data), use_container_width=True)
+    
+    # Add new user form
+    st.markdown("### ➕ Add New User")
+    
+    with st.form("add_user_form"):
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            new_username = st.text_input("Username")
+            new_password = st.text_input("Password", type="password")
+            confirm_password = st.text_input("Confirm Password", type="password")
+        
+        with col2:
+            new_name = st.text_input("Full Name")
+            new_role = st.selectbox("Role", ["admin", "doctor", "nurse", "receptionist"])
+            new_department = st.text_input("Department")
+        
+        if st.form_submit_button("Add User", use_container_width=True):
+            if new_password != confirm_password:
+                st.error("Passwords do not match!")
+            else:
+                is_valid, message = auth_system.validate_password_strength(new_password)
+                if not is_valid:
+                    st.error(f"Password too weak: {message}")
+                else:
+                    auth_system.add_user(new_username, new_password, new_role, new_name, new_department)
+                    st.success(f"User {new_username} added successfully!")
+    
+    # System settings
+    st.markdown("### ⚙️ System Settings")
+    
+    with st.expander("System Configuration"):
+        audit_logging = st.toggle("Enable Audit Logging", value=True)
+        data_retention = st.slider("Data Retention (days)", 30, 365, 90)
+        auto_backup = st.toggle("Auto Backup", value=True)
+        
+        if st.button("Save Settings"):
+            st.success("Settings saved successfully!")
+    
+    # System logs
+    st.markdown("### 📝 System Logs")
+    with st.expander("View Recent Activity"):
+        # Simulated logs
+        logs = [
+            f"{datetime.now().strftime('%H:%M')} - User '{user.username}' logged in",
+            f"{datetime.now().strftime('%H:%M')} - New patient registered by reception",
+            f"{datetime.now().strftime('%H:%M')} - Bed status updated by nurse",
+            f"{datetime.now().strftime('%H:%M')} - Report generated by doctor"
+        ]
+        
+        for log in logs:
+            st.code(log)
+
+# ==============================================
+# MAIN APPLICATION WITH AUTHENTICATION
+# ==============================================
+
+def main():
+    """Main application with authentication"""
+    
+    # Initialize authentication system
+    if 'auth_system' not in st.session_state:
+        st.session_state.auth_system = AuthenticationSystem()
+    
+    # Check if user is authenticated
+    if 'authenticated' not in st.session_state or not st.session_state.authenticated:
+        render_login_page(st.session_state.auth_system)
+        return
+    
+    # User is authenticated - show main app
+    user = st.session_state.user
+    
+    # Set page config for main app
+    st.set_page_config(
+        page_title=f"Hospital DSS - {user.role.capitalize()} View",
+        page_icon="🏥",
+        layout="wide",
+        initial_sidebar_state="expanded"
+    )
+    
+    # Load custom CSS
+    load_custom_css()
+    
+    # Generate or load sample data
+    if 'data' not in st.session_state:
+        patients, beds = generate_sample_data()
+        st.session_state.data = (patients, beds)
+        st.session_state.analytics = HospitalAnalytics(patients, beds)
+    
+    patients, beds = st.session_state.data
+    
+    # Sidebar with user info and navigation
+    with st.sidebar:
+        # User profile
+        st.markdown(f"""
+        <div style="text-align: center; padding: 1rem; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); 
+                    border-radius: 10px; color: white; margin-bottom: 1rem;">
+            <h3 style="margin: 0;">{user.name}</h3>
+            <div style="display: inline-block; padding: 0.3rem 1rem; background: rgba(255,255,255,0.2); 
+                        border-radius: 20px; margin: 0.5rem 0;">
+                {user.role.upper()}
+            </div>
+            <p style="margin: 0; font-size: 0.9rem;">{user.department or 'General'}</p>
+            <p style="margin: 0; font-size: 0.8rem;">Logged in: {user.login_time.strftime('%H:%M')}</p>
+        </div>
+        """, unsafe_allow_html=True)
+        
+        # Role-specific quick actions
+        st.markdown("### ⚡ Quick Actions")
+        
+        if user.role == 'doctor':
+            if st.button("🩺 My Patients", use_container_width=True):
+                st.session_state.active_tab = "doctor_dashboard"
+            
+            if st.button("📊 Department Stats", use_container_width=True):
+                st.session_state.active_tab = "analytics"
+            
+            if st.button("💊 Prescriptions", use_container_width=True):
+                st.info("Prescription module")
+        
+        elif user.role == 'nurse':
+            if st.button("📊 Vitals Monitor", use_container_width=True):
+                st.session_state.active_tab = "nurse_dashboard"
+            
+            if st.button("🛏️ Bed Status", use_container_width=True):
+                st.session_state.active_tab = "bed_management"
+            
+            if st.button("💊 Meds Due", use_container_width=True):
+                st.info("Medication schedule")
+        
+        elif user.role == 'receptionist':
+            if st.button("📝 Register Patient", use_container_width=True):
+                st.session_state.active_tab = "reception_dashboard"
+            
+            if st.button("📅 Appointments", use_container_width=True):
+                st.info("Appointment calendar")
+            
+            if st.button("📄 Insurance", use_container_width=True):
+                st.info("Insurance processing")
+        
+        elif user.role == 'admin':
+            if st.button("👥 User Management", use_container_width=True):
+                st.session_state.active_tab = "admin_dashboard"
+            
+            if st.button("📊 System Stats", use_container_width=True):
+                st.session_state.active_tab = "analytics"
+            
+            if st.button("⚙️ Settings", use_container_width=True):
+                st.session_state.active_tab = "config"
+        
+        st.markdown("---")
+        
+        # Logout button
+        render_logout_button()
+        
+        # System info
+        st.markdown("### ℹ️ System Info")
+        st.caption(f"Version: 3.0")
+        st.caption(f"Patients: {len(patients)}")
+        st.caption(f"Beds: {len(beds)}")
+    
+    # Main header
+    col1, col2, col3 = st.columns([1, 2, 1])
+    with col1:
+        st.image("https://img.icons8.com/color/96/000000/hospital.png", width=80)
+    with col2:
+        role_icons = {
+            'admin': '👑',
+            'doctor': '👨‍⚕️',
+            'nurse': '👩‍⚕️',
+            'receptionist': '💁'
+        }
+        icon = role_icons.get(user.role, '👤')
+        st.markdown(f'<h1 class="main-header">{icon} Hospital DSS - {user.role.capitalize()} Portal</h1>', 
+                   unsafe_allow_html=True)
+    with col3:
+        st.markdown(f"""
+        <div style="text-align: right; padding-top: 1rem;">
+            <p style="color: #6B7280; margin: 0;">{datetime.now().strftime('%Y-%m-%d')}</p>
+            <p style="color: #111827; font-size: 1.2rem; font-weight: 600; margin: 0;">{datetime.now().strftime('%H:%M:%S')}</p>
+        </div>
+        """, unsafe_allow_html=True)
+    
+    # Role-specific dashboard
+    if user.role == 'doctor':
+        render_doctor_dashboard(patients, beds, user)
+        
+        # Additional tabs for doctors
+        st.markdown("---")
+        doctor_tabs = st.tabs(["📋 All Patients", "📊 Analytics", "📝 Notes"])
+        
+        with doctor_tabs[0]:
+            if check_permission('read', 'patients'):
+                patients_df = pd.DataFrame([p.to_dict(user) for p in patients])
+                st.dataframe(patients_df, use_container_width=True)
+        
+        with doctor_tabs[1]:
+            analytics = st.session_state.analytics
+            metrics = analytics.calculate_metrics()
+            st.metric("Critical Patients", metrics['critical_patients'])
+            st.metric("Avg Wait Time", f"{metrics['avg_wait_time']} min")
+        
+        with doctor_tabs[2]:
+            st.info("Clinical notes module")
+    
+    elif user.role == 'nurse':
+        render_nurse_dashboard(patients, beds, user)
+    
+    elif user.role == 'receptionist':
+        render_receptionist_dashboard(patients, beds, user)
+    
+    elif user.role == 'admin':
+        render_admin_dashboard(patients, beds, user, st.session_state.auth_system)
+        
+        # Admin has access to all tabs
+        st.markdown("---")
+        admin_tabs = st.tabs(["👥 All Patients", "🛏️ Bed Management", "📈 Analytics", "🚨 Alerts", "⚙️ Config"])
+        
+        with admin_tabs[0]:
+            render_enhanced_patient_dashboard(patients, user)
+        
+        with admin_tabs[1]:
+            render_enhanced_bed_management(beds, user)
+        
+        with admin_tabs[2]:
+            analytics = st.session_state.analytics
+            render_analytics_hub(analytics, patients, beds, user)
+        
+        with admin_tabs[3]:
+            render_realtime_alerts(patients, beds, user)
+        
+        with admin_tabs[4]:
+            render_system_config(user)
+    
+    # Permission-based access to other features
+    st.markdown("---")
+    
+    # Only show certain features based on permissions
+    if check_permission('view', 'analytics'):
+        with st.expander("📈 Advanced Analytics"):
+            analytics = st.session_state.analytics
+            render_analytics_hub(analytics, patients, beds, user)
+    
+    if check_permission('view', 'alerts'):
+        with st.expander("🚨 Alerts & Notifications"):
+            render_realtime_alerts(patients, beds, user)
+    
+    # Session timeout warning
+    session_duration = (datetime.now() - user.login_time).seconds
+    if session_duration > 3600:  # 1 hour
+        st.warning("⚠️ Your session will expire soon. Please save your work.")
+
+# ==============================================
+# MODIFIED COMPONENTS WITH PERMISSION CHECKS
+# ==============================================
+
+def render_enhanced_patient_dashboard(patients, user=None):
+    """Modified to respect permissions"""
+    if not check_permission('read', 'patients'):
+        st.error("You don't have permission to view patients")
+        return
+    
+    col1, col2 = st.columns([2, 1])
+    
+    with col1:
+        st.markdown("### 👥 Patient Queue")
+        
+        # Only show patients user has access to
+        if user and user.role in ['doctor', 'nurse']:
+            if user.role == 'doctor':
+                visible_patients = [p for p in patients if p.department == user.department]
+            else:  # nurse
+                visible_patients = [p for p in patients if p.assigned_nurse == user.username]
+        else:
+            visible_patients = patients
+        
+        patients_df = pd.DataFrame([p.to_dict(user) for p in visible_patients])
+        
+        # Filter based on search
+        search_query = st.text_input("🔍 Search patients...", placeholder="Name, ID, or complaint")
+        if search_query:
+            mask = patients_df.apply(lambda row: row.astype(str).str.contains(search_query, case=False).any(), axis=1)
+            patients_df = patients_df[mask]
+        
+        # Display with appropriate columns based on permissions
+        display_columns = ['ID', 'Name', 'Age', 'Condition', 'Priority', 'Wait Time', 'Department']
+        
+        if user and user.has_permission('view_all'):
+            display_columns.extend(['Vitals', 'Allergies', 'Physician'])
+        
+        st.dataframe(
+            patients_df[display_columns] if display_columns else patients_df,
+            use_container_width=True,
+            height=400
+        )
+    
+    with col2:
+        st.markdown("### 📋 Quick Actions")
+        
+        # Only show actions user has permission for
+        if check_permission('create', 'patients'):
+            if st.button("🚑 Triage New Patient", use_container_width=True):
+                st.toast("Opening triage form...", icon="📝")
+        
+        if check_permission('update', 'patients'):
+            if st.button("📝 Update Status", use_container_width=True):
+                st.toast("Select patient to update...", icon="✏️")
+        
+        if check_permission('admit', 'patients'):
+            if st.button("🏥 Admit Patient", use_container_width=True):
+                st.toast("Opening admission workflow...", icon="🏥")
+
+# Similarly modify other render functions to include user parameter and permission checks...
+
+# ==============================================
+# KEEP ALL EXISTING FUNCTIONS BUT ADD USER PARAMETER
+# ==============================================
+
+# Note: You'll need to modify the following existing functions to accept a 'user' parameter:
+# - render_enhanced_bed_management()
+# - render_analytics_hub()
+# - render_realtime_alerts()
+# - render_system_config()
+# And add permission checks within them
+
+# ==============================================
+# RUN THE APPLICATION
+# ==============================================
+
+if __name__ == "__main__":
+    main()
